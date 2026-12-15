@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Upload, X } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { HairPrompts } from './HairPrompts';
 import type { ExampleModelId } from '../types';
 
 export interface PipelineStageImages {
@@ -84,15 +85,12 @@ function FemaleBustThumbnailSvg() {
       fill="none"
       aria-hidden="true"
     >
-      {/* Long flowing chestnut hair back volume */}
       <path
         d="M14 25C14 13 20 8 28 8C36 8 42 13 42 25C43 35 45 43 47 49H9C11 43 13 35 14 25Z"
         fill="#6e4126"
       />
-      {/* Chroma-key green neck & face */}
       <path d="M23 36H33V48H23V36Z" fill="#23b344" />
       <ellipse cx="28" cy="26" rx="9.2" ry="11.2" fill="#29cc4f" />
-      {/* Sculpted front parting locks */}
       <path
         d="M18 27C18 16 22 12 28 12C34 12 38 16 38 27C36.5 19.5 32.8 16.5 28 16C23.2 16.5 19.5 19.5 18 27Z"
         fill="#8c5432"
@@ -115,26 +113,22 @@ function MaleBustThumbnailSvg() {
       fill="none"
       aria-hidden="true"
     >
-      {/* Chroma-key green shoulders, neck & head */}
       <path
         d="M13 50C15 43 21 41 28 41C35 41 41 43 43 50H13Z"
         fill="#1fa33d"
       />
       <rect x="23" y="35" width="10" height="9" fill="#23b344" />
       <ellipse cx="28" cy="26.5" rx="9.8" ry="11.6" fill="#29cc4f" />
-      {/* Short voluminous swept dark-brown hair */}
       <path
         d="M17.5 23.5C17 14 21.8 8.5 28.5 8.5C35.8 8.5 40 13.5 39 23.5C37.4 17.5 33.8 15 28 15.2C22.4 15.4 19.2 18 17.5 23.5Z"
         fill="#6b4228"
       />
-      {/* Jaw stubble tint */}
       <path
         d="M19.5 29.5C20.2 35.2 23.8 38.2 28 38.2C32.2 38.2 35.8 35.2 36.5 29.5"
         stroke="#4f3928"
         strokeWidth="2.2"
         strokeDasharray="1.5 1.5"
       />
-      {/* Volumetric sculpted mustache */}
       <path
         d="M22.5 31.2C24.2 29.6 26.4 29.6 28 30.5C29.6 29.6 31.8 29.6 33.5 31.2C31.8 32.5 29.6 32.4 28 31.7C26.4 32.4 24.2 32.5 22.5 31.2Z"
         fill="#7c4c2d"
@@ -229,7 +223,6 @@ export function PipelineSplashModal({
       }}
     >
       <div className="w-full max-w-[1180px] my-auto rounded-xl bg-[#16181e] border border-white/12 p-5 md:p-7 flex flex-col gap-6">
-        {/* Top Header Row: Title, Subtitle, Language Switcher & Hide Action */}
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="flex flex-col gap-1.5 max-w-2xl">
             <h1
@@ -282,7 +275,6 @@ export function PipelineSplashModal({
           </div>
         </div>
 
-        {/* 4-Stage Visual Pipeline Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {stages.map((stage) => (
             <article
@@ -307,9 +299,9 @@ export function PipelineSplashModal({
           ))}
         </div>
 
-        {/* Bottom Interactive Entry Section: Primary .GLB Dropzone + Default Test Models */}
+        <HairPrompts />
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch pt-1 border-t border-white/8">
-          {/* Primary Dropzone: Drop or Choose Chroma-Keyed .GLB */}
           <div
             onClick={() => fileInputRef.current?.click()}
             className={`lg:col-span-6 rounded-lg border-2 border-dashed p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors cursor-pointer ${
@@ -354,7 +346,6 @@ export function PipelineSplashModal({
             </button>
           </div>
 
-          {/* Built-in Default Test Models */}
           <div className="lg:col-span-6 flex flex-col justify-between gap-2.5">
             <div className="text-xs text-[#9aa1ae]">
               {t.splash.samplesHeading}
