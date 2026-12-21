@@ -223,7 +223,7 @@ export function PipelineSplashModal({
         e.preventDefault();
         setIsDraggingFile(false);
         const file = e.dataTransfer.files?.[0];
-        if (file && /\.(glb|gltf)$/i.test(file.name)) {
+        if (file && /\.(glb|gltf|fbx)$/i.test(file.name)) {
           onUploadFile(file);
         }
       }}
@@ -321,7 +321,7 @@ export function PipelineSplashModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".glb,.gltf"
+              accept=".glb,.gltf,.fbx"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

@@ -17,7 +17,9 @@ export {
 export {
   extractIntermediateSurface,
   extractTexturePixelBuffer,
+  linearToSrgbChannel,
   samplePigmentAndChroma,
+  sampleVertexColorAndChroma,
   type IntermediateSurfaceMesh,
   type TexturePixelBuffer,
 } from './stages/1_surfaceExtractor';

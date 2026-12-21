@@ -88,7 +88,7 @@ export const en: TranslationCatalog = {
     loadingPipeline:
       'Semantic analysis, macro-lock decomposition & 3D reconstruction...',
     closeError: 'Close',
-    dropGlbPrompt: 'Drop a .GLB source mesh to convert into 3D hair',
+    dropGlbPrompt: 'Drop a .GLB / .GLTF / .FBX source mesh to convert into 3D hair',
     errorLoadGlb: 'Failed to load GLB model',
     errorParseGlb: 'Failed to read GLB file',
     errorExportGlb: 'GLB export failed',
@@ -125,7 +125,7 @@ export const en: TranslationCatalog = {
       maleTitle: 'Male Portrait · Hair, Mustache & Stubble',
       maleSubtitle:
         'Tripo-raw-head-hair-beard.glb · short volume, mustache & keyed jaw stubble',
-      uploadOwn: 'Upload Custom .GLB / .GLTF',
+      uploadOwn: 'Upload Custom .GLB / .GLTF / .FBX',
       chromaTitle: 'Reference Skin Chroma-Key',
       chromaFound: 'Green key detected',
       chromaMissing: 'No green key found',
@@ -137,6 +137,9 @@ export const en: TranslationCatalog = {
       accessoryKeyLabel: 'Separate Rigid Accessories (Cuffs & Ties)',
       accessoryThresholdLabel: 'Accessory Chroma Cutoff',
       accessoryKeyedCountSuffix: 'accessory polys',
+      useVertexColorsLabel: 'Use Vertex Colors (@Cd / COLOR_0)',
+      useVertexColorsAutoBadge: 'Auto',
+      linearFbxVertexColorsLabel: 'Linear FBX @Cd (Houdini safeguard)',
     },
     step2: {
       archetypeTitle: 'Character Archetype',
@@ -618,10 +621,10 @@ export const en: TranslationCatalog = {
         'Test your groom in motion with live physics and export clean curves to Alembic (.abc), .OBJ, .GLB, or a MetaHuman import bundle.',
       step4Alt: 'Dynamic 3D hair strands simulation with guide curves',
     },
-    dropzoneTitle: 'Drop your green chroma-keyed .GLB / .GLTF 3D model here',
+    dropzoneTitle: 'Drop your green chroma-keyed .GLB / .GLTF / .FBX 3D model here',
     dropzoneHint:
       'Dropping a model unlocks semantic markup, 3D strand reconstruction, sculpting brushes, and export',
-    selectFileBtn: 'Choose .GLB File',
+    selectFileBtn: 'Choose 3D File',
     samplesHeading: 'Or hide this screen and test with built-in default models',
     femaleSampleTitle: 'Female Hairstyle · Long Locks',
     femaleSampleMeta: 'Chroma-keyed test .GLB · flowing shoulder macro-locks',

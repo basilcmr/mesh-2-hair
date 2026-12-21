@@ -821,7 +821,7 @@ export function PropertiesSidebar({
               <input
                 ref={localFileInputRef}
                 type="file"
-                accept=".glb,.gltf"
+                accept=".glb,.gltf,.fbx"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -985,6 +985,72 @@ export function PropertiesSidebar({
                   />
                 )}
               </div>
+
+              {(stats?.hasVertexColors ||
+                config.segmentation.preferVertexColors) && (
+                <div className="pt-1 border-t border-white/8 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label className="flex items-center gap-2 text-[#c5cbd6] cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={
+                          Boolean(config.segmentation.preferVertexColors) ||
+                          Boolean(
+                            stats?.hasVertexColors && !stats?.hasTextureMaps
+                          )
+                        }
+                        disabled={Boolean(
+                          stats?.hasVertexColors &&
+                            !stats?.hasTextureMaps &&
+                            !config.segmentation.preferVertexColors
+                        )}
+                        onChange={(e) =>
+                          onUpdateConfig({
+                            ...config,
+                            segmentation: {
+                              ...config.segmentation,
+                              preferVertexColors: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#f58220] rounded shrink-0"
+                      />
+                      <span className="truncate">
+                        {t.sidebar.step1.useVertexColorsLabel}
+                      </span>
+                    </label>
+                    {stats?.hasVertexColors && !stats?.hasTextureMaps && (
+                      <span className="text-[10px] font-mono uppercase tracking-wide text-[#f58220] shrink-0">
+                        {t.sidebar.step1.useVertexColorsAutoBadge}
+                      </span>
+                    )}
+                  </div>
+
+                  {stats?.sourceFormat === 'fbx' && stats?.hasVertexColors && (
+                    <label className="flex items-center gap-2 text-xs text-[#c5cbd6] cursor-pointer min-w-0 pl-0.5">
+                      <input
+                        type="checkbox"
+                        checked={
+                          config.segmentation.linearFbxVertexColors ?? true
+                        }
+                        onChange={(e) =>
+                          onUpdateConfig({
+                            ...config,
+                            segmentation: {
+                              ...config.segmentation,
+                              linearFbxVertexColors: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#f58220] rounded shrink-0"
+                      />
+                      <span className="truncate">
+                        {t.sidebar.step1.linearFbxVertexColorsLabel}
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
             </section>
           </>
         )}

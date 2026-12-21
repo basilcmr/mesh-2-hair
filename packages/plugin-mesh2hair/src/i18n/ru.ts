@@ -89,7 +89,7 @@ export const ru: TranslationCatalog = {
     loadingPipeline:
       'Семантический анализ, декомпозиция макро-прядей и 3D-реконструкция...',
     closeError: 'Закрыть',
-    dropGlbPrompt: 'Отпустите .GLB исходник для конвертации в 3D-волосы',
+    dropGlbPrompt: 'Отпустите .GLB / .GLTF / .FBX исходник для конвертации в 3D-волосы',
     errorLoadGlb: 'Не удалось загрузить GLB модель',
     errorParseGlb: 'Ошибка чтения GLB файла',
     errorExportGlb: 'Ошибка экспорта GLB',
@@ -126,7 +126,7 @@ export const ru: TranslationCatalog = {
       maleTitle: 'Мужской портрет · причёска, усы и щетина',
       maleSubtitle:
         'Tripo-raw-head-hair-beard.glb · короткий объём, усы и щетина по кеингу',
-      uploadOwn: 'Загрузить свой файл .GLB / .GLTF',
+      uploadOwn: 'Загрузить свой файл .GLB / .GLTF / .FBX',
       chromaTitle: 'Кеинг вспомогательной болванки',
       chromaFound: 'Зелёная маска найдена',
       chromaMissing: 'Без зелёной маски',
@@ -138,6 +138,9 @@ export const ru: TranslationCatalog = {
       accessoryKeyLabel: 'Отделять аксессуары до деспилла (кольца/резинки)',
       accessoryThresholdLabel: 'Порог отсечения аксессуаров',
       accessoryKeyedCountSuffix: 'полигонов акс.',
+      useVertexColorsLabel: 'Цвета вершин (@Cd / COLOR_0)',
+      useVertexColorsAutoBadge: 'Авто',
+      linearFbxVertexColorsLabel: 'Линейный @Cd из FBX (Houdini)',
     },
     step2: {
       archetypeTitle: 'Архетип модели',
@@ -619,10 +622,10 @@ export const ru: TranslationCatalog = {
         'Проверьте причёску в движении с живой физикой и выгрузите кривые в Alembic (.abc), .OBJ, .GLB или готовый пакет под MetaHuman.',
       step4Alt: 'Динамическая симуляция 3D-прядей волос и направляющих кривых',
     },
-    dropzoneTitle: 'Перетащите сюда 3D-модель .GLB / .GLTF с зелёным кеингом',
+    dropzoneTitle: 'Перетащите сюда 3D-модель .GLB / .GLTF / .FBX с зелёным кеингом',
     dropzoneHint:
       'После загрузки модели откроются все этапы разметки, генерации 3D-прядей, скульптинга и экспорта',
-    selectFileBtn: 'Выбрать .GLB файл',
+    selectFileBtn: 'Выбрать 3D-файл',
     samplesHeading: 'Или скройте экран и протестируйте на моделях по умолчанию',
     femaleSampleTitle: 'Женская причёска · длинные локоны',
     femaleSampleMeta: 'Тестовый .GLB с зелёным кеингом · длинные макро-пряди',

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SourceMeshFormat, SurfaceExtractOptions } from '../types';
 
 export interface TexturePixelBuffer {
   width: number;
@@ -10,6 +11,9 @@ export interface TexturePixelBuffer {
 
 export interface IntermediateSurfaceMesh {
   name: string;
+  sourceFormat: SourceMeshFormat;
+  hasVertexColors: boolean;
+  hasTextureMaps: boolean;
   normalizationScale: number;
   normalizationOffset: [number, number, number];
   boundsMin: THREE.Vector3;
@@ -19,6 +23,8 @@ export interface IntermediateSurfaceMesh {
   rawPositions: Float32Array;
   rawNormals: Float32Array;
   rawUVs: Float32Array;
+  rawColors: Float32Array;
+  rawHasVertexColor: Uint8Array;
   rawGreenScores: Float32Array;
   triRawIndices: Uint32Array;
   triWeldedIndices: Uint32Array;
@@ -32,6 +38,29 @@ export interface IntermediateSurfaceMesh {
 function srgbByteToLinear(byteVal: number): number {
   const c = byteVal / 255;
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * Inverse of Three.js SRGBToLinear. Used both for chroma evaluation (sRGB domain)
+ * and to undo FBXLoader's automatic sRGB->linear conversion on Houdini linear `@Cd`.
+ */
+export function linearToSrgbChannel(linVal: number): number {
+  const c = Math.max(0, Math.min(1, Number.isFinite(linVal) ? linVal : 0));
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
+
+function detectSourceFormat(
+  rawRoot: THREE.Object3D,
+  name: string
+): SourceMeshFormat {
+  const tagged = rawRoot.userData?.sourceFormat;
+  if (tagged === 'fbx' || tagged === 'glb' || tagged === 'gltf') {
+    return tagged;
+  }
+  if (/\.fbx(\?|#|$)/i.test(name)) return 'fbx';
+  if (/\.glb(\?|#|$)/i.test(name)) return 'glb';
+  if (/\.gltf(\?|#|$)/i.test(name)) return 'gltf';
+  return 'other';
 }
 
 export function extractTexturePixelBuffer(
@@ -440,14 +469,60 @@ export function samplePigmentAndChroma(
 }
 
 /**
- * Stage 1: Extracts, normalizes, and topologically welds triangles & textures from any THREE.Object3D.
+ * Evaluates linear RGB vertex color (`@Cd` / `COLOR_0`) directly for chroma-key green
+ * skin detection, spill score, and cool accessory detection (no UV map required).
+ */
+export function sampleVertexColorAndChroma(
+  rLin: number,
+  gLin: number,
+  bLin: number,
+  out: {
+    r: number;
+    g: number;
+    b: number;
+    cleanR?: number;
+    cleanG?: number;
+    cleanB?: number;
+    greenScore: number;
+    spillScore?: number;
+    accessoryScore?: number;
+  }
+): void {
+  const r = Number.isFinite(rLin) ? Math.max(0, Math.min(1, rLin)) : 0.43;
+  const g = Number.isFinite(gLin) ? Math.max(0, Math.min(1, gLin)) : 0.31;
+  const b = Number.isFinite(bLin) ? Math.max(0, Math.min(1, bLin)) : 0.23;
+  const rs = linearToSrgbChannel(r);
+  const gs = linearToSrgbChannel(g);
+  const bs = linearToSrgbChannel(b);
+  const scores = { greenScore: 0, spillScore: 0, accessoryScore: 0 };
+  evaluateChromaAndSpillSrgb(rs, gs, bs, r, g, b, scores);
+  out.r = r;
+  out.g = g;
+  out.b = b;
+  out.cleanR = r;
+  out.cleanG = g;
+  out.cleanB = b;
+  out.greenScore = scores.greenScore;
+  out.spillScore = scores.spillScore;
+  out.accessoryScore = scores.accessoryScore;
+}
+
+/**
+ * Stage 1: Extracts, normalizes, and topologically welds triangles, textures, and vertex colors
+ * from any THREE.Object3D (single mesh, multi-mesh hierarchy, or multi-material groups).
  */
 export function extractIntermediateSurface(
   rawRoot: THREE.Object3D,
   name = 'model',
-  targetHeight = 1.8
+  targetHeight = 1.8,
+  options: SurfaceExtractOptions = {}
 ): IntermediateSurfaceMesh {
   rawRoot.updateMatrixWorld(true);
+
+  const sourceFormat = detectSourceFormat(rawRoot, name);
+  const preferVertexColors = Boolean(options.preferVertexColors);
+  const undoFbxSrgb =
+    sourceFormat === 'fbx' && (options.linearFbxVertexColors ?? true);
 
   const rawBox = new THREE.Box3();
   const boxVertTmp = new THREE.Vector3();
@@ -504,41 +579,59 @@ export function extractIntermediateSurface(
 
   const samplers: (TexturePixelBuffer | null)[] = [];
   const fallbackColors: THREE.Color[] = [];
+  let hasAnyVertexColors = false;
+  let hasAnyTextureMaps = false;
   const meshEntries: {
     geometry: THREE.BufferGeometry;
     worldMat: THREE.Matrix4;
     normalMat: THREE.Matrix3;
-    samplerIdx: number;
+    isMirroredWinding: boolean;
+    samplerIdxByMatSlot: number[];
   }[] = [];
 
   const texCache = new Map<THREE.Texture, TexturePixelBuffer | null>();
 
   rawRoot.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
-    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-    let tex: THREE.Texture | null = null;
-    let fallbackColor = new THREE.Color('#6e4e3a');
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const colorAttr = obj.geometry.getAttribute('color');
+    const meshHasColorAttr = Boolean(colorAttr && colorAttr.count > 0);
+    if (meshHasColorAttr) hasAnyVertexColors = true;
 
-    if (mat && 'map' in mat && mat.map instanceof THREE.Texture) {
-      tex = mat.map;
-    }
-    if (mat && 'color' in mat && mat.color instanceof THREE.Color) {
-      fallbackColor = mat.color.clone();
-    }
+    const samplerIdxByMatSlot: number[] = [];
+    for (let mi = 0; mi < Math.max(1, mats.length); mi++) {
+      const mat = mats[mi];
+      let tex: THREE.Texture | null = null;
+      let fallbackColor = new THREE.Color('#6e4e3a');
 
-    let sampler: TexturePixelBuffer | null = null;
-    if (tex) {
-      if (texCache.has(tex)) {
-        sampler = texCache.get(tex) ?? null;
-      } else {
-        sampler = extractTexturePixelBuffer(tex);
-        texCache.set(tex, sampler);
+      if (mat && 'map' in mat && mat.map instanceof THREE.Texture) {
+        tex = mat.map;
       }
-    }
+      if (mat && 'color' in mat && mat.color instanceof THREE.Color) {
+        fallbackColor = mat.color.clone();
+      }
 
-    const samplerIdx = samplers.length;
-    samplers.push(sampler);
-    fallbackColors.push(fallbackColor);
+      let sampler: TexturePixelBuffer | null = null;
+      if (tex) {
+        if (texCache.has(tex)) {
+          sampler = texCache.get(tex) ?? null;
+        } else {
+          sampler = extractTexturePixelBuffer(tex);
+          texCache.set(tex, sampler);
+        }
+        if (sampler) hasAnyTextureMaps = true;
+      }
+
+      // When user forces vertex colors on a mesh that carries them, bypass the texture sampler.
+      if (preferVertexColors && meshHasColorAttr) {
+        sampler = null;
+      }
+
+      const samplerIdx = samplers.length;
+      samplers.push(sampler);
+      fallbackColors.push(fallbackColor);
+      samplerIdxByMatSlot.push(samplerIdx);
+    }
 
     const worldMat = new THREE.Matrix4().multiplyMatrices(
       normMatrix,
@@ -550,13 +643,16 @@ export function extractIntermediateSurface(
       geometry: obj.geometry,
       worldMat,
       normalMat,
-      samplerIdx,
+      isMirroredWinding: worldMat.determinant() < 0,
+      samplerIdxByMatSlot,
     });
   });
 
   const vertPos: number[] = [];
   const vertNorm: number[] = [];
   const vertUV: number[] = [];
+  const vertColor: number[] = [];
+  const vertHasColor: number[] = [];
   const vertGreen: number[] = [];
   const triRaw: number[] = [];
   const triWelded: number[] = [];
@@ -569,6 +665,13 @@ export function extractIntermediateSurface(
 
   const vTmp = new THREE.Vector3();
   const nTmp = new THREE.Vector3();
+  const colTmp = new THREE.Color();
+  const e1Tmp = new THREE.Vector3();
+  const e2Tmp = new THREE.Vector3();
+  const faceNTmp = new THREE.Vector3();
+  const p0Tmp = new THREE.Vector3();
+  const p1Tmp = new THREE.Vector3();
+  const p2Tmp = new THREE.Vector3();
   const cOut = { r: 0, g: 0, b: 0, greenScore: 0 };
 
   const boundsMin = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -580,13 +683,23 @@ export function extractIntermediateSurface(
     if (!posAttr) continue;
     const normAttr = geo.getAttribute('normal');
     const uvAttr = geo.getAttribute('uv');
+    const colorAttr = geo.getAttribute('color');
+    const hasMeshVertexColor = Boolean(
+      colorAttr && colorAttr.count >= posAttr.count
+    );
     const indexAttr = geo.getIndex();
+    const groups = geo.groups;
+    const hasMultiGroups =
+      groups.length > 0 && entry.samplerIdxByMatSlot.length > 1;
+    const defaultSamplerIdx = entry.samplerIdxByMatSlot[0];
 
     const baseRaw = vertPos.length / 3;
     const rawToWelded = new Uint32Array(posAttr.count);
     const validVertex = new Uint8Array(posAttr.count);
-    const sampler = samplers[entry.samplerIdx];
-    const fbColor = fallbackColors[entry.samplerIdx];
+    const defaultSampler = samplers[defaultSamplerIdx];
+    const defaultFbColor = fallbackColors[defaultSamplerIdx];
+    const useVertexColorForMesh =
+      hasMeshVertexColor && (!defaultSampler || preferVertexColors);
 
     for (let i = 0; i < posAttr.count; i++) {
       vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(entry.worldMat);
@@ -615,18 +728,35 @@ export function extractIntermediateSurface(
           nTmp.normalize();
         }
       } else {
-        nTmp.set(0, 1, 0);
+        nTmp.set(0, 0, 0);
       }
 
       const rawU = uvAttr ? uvAttr.getX(i) : 0.5;
       const rawV = uvAttr ? uvAttr.getY(i) : 0.5;
       const u = Number.isFinite(rawU) ? rawU : 0.5;
       const v = Number.isFinite(rawV) ? rawV : 0.5;
-      samplePigmentAndChroma(sampler, fbColor, u, v, cOut);
+
+      let vcr = 0.43;
+      let vcg = 0.31;
+      let vcb = 0.23;
+      if (hasMeshVertexColor && colorAttr) {
+        colTmp.fromBufferAttribute(colorAttr, i);
+        vcr = undoFbxSrgb ? linearToSrgbChannel(colTmp.r) : colTmp.r;
+        vcg = undoFbxSrgb ? linearToSrgbChannel(colTmp.g) : colTmp.g;
+        vcb = undoFbxSrgb ? linearToSrgbChannel(colTmp.b) : colTmp.b;
+      }
+
+      if (useVertexColorForMesh) {
+        sampleVertexColorAndChroma(vcr, vcg, vcb, cOut);
+      } else {
+        samplePigmentAndChroma(defaultSampler, defaultFbColor, u, v, cOut);
+      }
 
       vertPos.push(vTmp.x, vTmp.y, vTmp.z);
       vertNorm.push(nTmp.x, nTmp.y, nTmp.z);
       vertUV.push(u, v);
+      vertColor.push(vcr, vcg, vcb);
+      vertHasColor.push(hasMeshVertexColor ? 1 : 0);
       vertGreen.push(cOut.greenScore);
 
       const key = `${Math.round(vTmp.x * weldQuant)}_${Math.round(
@@ -649,10 +779,34 @@ export function extractIntermediateSurface(
     const triCount = indexAttr
       ? Math.floor(indexAttr.count / 3)
       : Math.floor(posAttr.count / 3);
+
+    // Map each triangle to its material group slot when a mesh carries multi-material groups
+    const resolveTriSamplerIdx = (triIdx: number): number => {
+      if (!hasMultiGroups) return defaultSamplerIdx;
+      const elemOffset = triIdx * 3;
+      for (let gi = 0; gi < groups.length; gi++) {
+        const g = groups[gi];
+        if (elemOffset >= g.start && elemOffset < g.start + g.count) {
+          const matIdx = g.materialIndex ?? 0;
+          return (
+            entry.samplerIdxByMatSlot[
+              Math.max(0, Math.min(entry.samplerIdxByMatSlot.length - 1, matIdx))
+            ] ?? defaultSamplerIdx
+          );
+        }
+      }
+      return defaultSamplerIdx;
+    };
+
+    const computedAnyMissingNormal = !normAttr;
+
     for (let t = 0; t < triCount; t++) {
       const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
-      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
-      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      const rawI1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const rawI2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      // Preserve outward winding if a sub-mesh carries a mirrored negative-scale transform
+      const i1 = entry.isMirroredWinding ? rawI2 : rawI1;
+      const i2 = entry.isMirroredWinding ? rawI1 : rawI2;
       if (
         !Number.isInteger(i0) ||
         !Number.isInteger(i1) ||
@@ -670,9 +824,62 @@ export function extractIntermediateSurface(
         continue;
       }
 
-      triRaw.push(baseRaw + i0, baseRaw + i1, baseRaw + i2);
-      triWelded.push(rawToWelded[i0], rawToWelded[i1], rawToWelded[i2]);
-      triSampler.push(entry.samplerIdx);
+      const r0 = baseRaw + i0;
+      const r1 = baseRaw + i1;
+      const r2 = baseRaw + i2;
+      const w0 = rawToWelded[i0];
+      const w1 = rawToWelded[i1];
+      const w2 = rawToWelded[i2];
+
+      if (computedAnyMissingNormal) {
+        p0Tmp.set(vertPos[r0 * 3], vertPos[r0 * 3 + 1], vertPos[r0 * 3 + 2]);
+        p1Tmp.set(vertPos[r1 * 3], vertPos[r1 * 3 + 1], vertPos[r1 * 3 + 2]);
+        p2Tmp.set(vertPos[r2 * 3], vertPos[r2 * 3 + 1], vertPos[r2 * 3 + 2]);
+        e1Tmp.subVectors(p1Tmp, p0Tmp);
+        e2Tmp.subVectors(p2Tmp, p0Tmp);
+        faceNTmp.crossVectors(e1Tmp, e2Tmp);
+        if (faceNTmp.lengthSq() > 1e-14) {
+          vertNorm[r0 * 3] += faceNTmp.x;
+          vertNorm[r0 * 3 + 1] += faceNTmp.y;
+          vertNorm[r0 * 3 + 2] += faceNTmp.z;
+          vertNorm[r1 * 3] += faceNTmp.x;
+          vertNorm[r1 * 3 + 1] += faceNTmp.y;
+          vertNorm[r1 * 3 + 2] += faceNTmp.z;
+          vertNorm[r2 * 3] += faceNTmp.x;
+          vertNorm[r2 * 3 + 1] += faceNTmp.y;
+          vertNorm[r2 * 3 + 2] += faceNTmp.z;
+
+          weldedNormSum[w0 * 3] += faceNTmp.x;
+          weldedNormSum[w0 * 3 + 1] += faceNTmp.y;
+          weldedNormSum[w0 * 3 + 2] += faceNTmp.z;
+          weldedNormSum[w1 * 3] += faceNTmp.x;
+          weldedNormSum[w1 * 3 + 1] += faceNTmp.y;
+          weldedNormSum[w1 * 3 + 2] += faceNTmp.z;
+          weldedNormSum[w2 * 3] += faceNTmp.x;
+          weldedNormSum[w2 * 3 + 1] += faceNTmp.y;
+          weldedNormSum[w2 * 3 + 2] += faceNTmp.z;
+        }
+      }
+
+      triRaw.push(r0, r1, r2);
+      triWelded.push(w0, w1, w2);
+      triSampler.push(resolveTriSamplerIdx(t));
+    }
+
+    if (computedAnyMissingNormal) {
+      for (let i = 0; i < posAttr.count; i++) {
+        const ri = (baseRaw + i) * 3;
+        const len = Math.hypot(vertNorm[ri], vertNorm[ri + 1], vertNorm[ri + 2]);
+        if (len > 1e-8) {
+          vertNorm[ri] /= len;
+          vertNorm[ri + 1] /= len;
+          vertNorm[ri + 2] /= len;
+        } else {
+          vertNorm[ri] = 0;
+          vertNorm[ri + 1] = 1;
+          vertNorm[ri + 2] = 0;
+        }
+      }
     }
   }
 
@@ -696,6 +903,9 @@ export function extractIntermediateSurface(
 
   return {
     name,
+    sourceFormat,
+    hasVertexColors: hasAnyVertexColors,
+    hasTextureMaps: hasAnyTextureMaps,
     normalizationScale: normScale,
     normalizationOffset: [offsetX, offsetY, offsetZ],
     boundsMin,
@@ -705,6 +915,8 @@ export function extractIntermediateSurface(
     rawPositions: new Float32Array(vertPos),
     rawNormals: new Float32Array(vertNorm),
     rawUVs: new Float32Array(vertUV),
+    rawColors: new Float32Array(vertColor),
+    rawHasVertexColor: new Uint8Array(vertHasColor),
     rawGreenScores: new Float32Array(vertGreen),
     triRawIndices: new Uint32Array(triRaw),
     triWeldedIndices: new Uint32Array(triWelded),

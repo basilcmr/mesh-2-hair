@@ -176,6 +176,9 @@ export interface HairStats {
   hasSculptEdits: boolean;
   generatedTriangles: number;
   hasChromaKeyHead: boolean;
+  hasVertexColors?: boolean;
+  hasTextureMaps?: boolean;
+  sourceFormat?: 'glb' | 'gltf' | 'fbx' | 'other';
   detectedArchetype: DetectedHeadArchetype;
   resolvedArchetype: DetectedHeadArchetype;
   archetypeEvidence: HeadArchetypeEvidence;

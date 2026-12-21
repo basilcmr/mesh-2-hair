@@ -3,7 +3,18 @@ import {
   type IntermediateSurfaceMesh,
   type TexturePixelBuffer,
   samplePigmentAndChroma,
+  sampleVertexColorAndChroma,
 } from './1_surfaceExtractor';
+
+const QUAD_BARY: readonly [number, number, number][] = [
+  [1 / 3, 1 / 3, 1 / 3],
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+  [0.5, 0.5, 0],
+  [0, 0.5, 0.5],
+  [0.5, 0, 0.5],
+];
 
 /**
  * Computes 2D painted hair-streak tangent in UV space via a 3x3 Sobel structure tensor.
@@ -536,7 +547,32 @@ export function solveSurfaceFlowField(
     quadUV[12] = (u2 + u0) * 0.5;
     quadUV[13] = (v2 + v0) * 0.5;
 
-    samplePigmentAndChroma(sampler, fbColor, cu, cv, cOut);
+    const useTriVertexColors =
+      !sampler &&
+      mesh.rawHasVertexColor[r0] === 1 &&
+      mesh.rawHasVertexColor[r1] === 1 &&
+      mesh.rawHasVertexColor[r2] === 1;
+
+    const c0r = useTriVertexColors ? mesh.rawColors[r0 * 3] : 0;
+    const c0g = useTriVertexColors ? mesh.rawColors[r0 * 3 + 1] : 0;
+    const c0b = useTriVertexColors ? mesh.rawColors[r0 * 3 + 2] : 0;
+    const c1r = useTriVertexColors ? mesh.rawColors[r1 * 3] : 0;
+    const c1g = useTriVertexColors ? mesh.rawColors[r1 * 3 + 1] : 0;
+    const c1b = useTriVertexColors ? mesh.rawColors[r1 * 3 + 2] : 0;
+    const c2r = useTriVertexColors ? mesh.rawColors[r2 * 3] : 0;
+    const c2g = useTriVertexColors ? mesh.rawColors[r2 * 3 + 1] : 0;
+    const c2b = useTriVertexColors ? mesh.rawColors[r2 * 3 + 2] : 0;
+
+    if (useTriVertexColors) {
+      sampleVertexColorAndChroma(
+        (c0r + c1r + c2r) / 3,
+        (c0g + c1g + c2g) / 3,
+        (c0b + c1b + c2b) / 3,
+        cOut
+      );
+    } else {
+      samplePigmentAndChroma(sampler, fbColor, cu, cv, cOut);
+    }
 
     let sumGScore = cOut.greenScore * 1.4;
     let sumAccScore = (cOut.accessoryScore ?? 0) * 1.4;
@@ -564,13 +600,23 @@ export function solveSurfaceFlowField(
     let avgSpillSum = qSpills[0];
 
     for (let q = 1; q < 7; q++) {
-      samplePigmentAndChroma(
-        sampler,
-        fbColor,
-        quadUV[q * 2],
-        quadUV[q * 2 + 1],
-        qSample
-      );
+      if (useTriVertexColors) {
+        const bw = QUAD_BARY[q];
+        sampleVertexColorAndChroma(
+          c0r * bw[0] + c1r * bw[1] + c2r * bw[2],
+          c0g * bw[0] + c1g * bw[1] + c2g * bw[2],
+          c0b * bw[0] + c1b * bw[1] + c2b * bw[2],
+          qSample
+        );
+      } else {
+        samplePigmentAndChroma(
+          sampler,
+          fbColor,
+          quadUV[q * 2],
+          quadUV[q * 2 + 1],
+          qSample
+        );
+      }
       const qG = qSample.greenScore;
       const qSpill = qSample.spillScore ?? 0;
       const qAcc = qSample.accessoryScore ?? 0;
@@ -700,6 +746,9 @@ export function solveSurfaceFlowField(
     totalTriangles,
     hasChromaKeyMask:
       totalTriangles > 0 && chromaCount / totalTriangles > 0.04,
+    hasVertexColors: mesh.hasVertexColors,
+    hasTextureMaps: mesh.hasTextureMaps,
+    sourceFormat: mesh.sourceFormat,
     normalizationScale: mesh.normalizationScale,
     normalizationOffset: mesh.normalizationOffset,
     boundsMin: mesh.boundsMin,

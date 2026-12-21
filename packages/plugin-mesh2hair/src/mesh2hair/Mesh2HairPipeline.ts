@@ -74,6 +74,7 @@ import type {
   SourceMeshFrame,
   StrandSculptSnapshot,
   StrandTraceConfig,
+  SurfaceExtractOptions,
   TargetImportFrame,
   TopologyCompatibilityResult,
   TracedStrandCloud,
@@ -97,6 +98,8 @@ function buildSegmentationCacheKey(cfg: SegmentationConfig): string {
     (cfg.chromaSpillSuppression ?? 0.92).toFixed(4),
     (cfg.useAccessoryKey ?? true) ? 'ak1' : 'ak0',
     (cfg.accessoryThreshold ?? 0.16).toFixed(4),
+    cfg.preferVertexColors ? 'vc1' : 'vc0',
+    (cfg.linearFbxVertexColors ?? true) ? 'lf1' : 'lf0',
     cfg.customRootPoints && cfg.customRootPoints.length > 0
       ? cfg.customRootPoints
           .map((p) => `${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`)
@@ -193,10 +196,16 @@ export class Mesh2HairPipeline {
   public setSource(
     rawRoot: THREE.Object3D,
     name = 'model',
-    targetHeight = 1.8
+    targetHeight = 1.8,
+    options?: SurfaceExtractOptions
   ): AnalyzedSurface {
     const t0 = performance.now();
-    const intermediate = extractIntermediateSurface(rawRoot, name, targetHeight);
+    const intermediate = extractIntermediateSurface(
+      rawRoot,
+      name,
+      targetHeight,
+      options
+    );
     const analyzed = solveSurfaceFlowField(intermediate);
     this.lastAnalyzeMs = performance.now() - t0;
 

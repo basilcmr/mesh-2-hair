@@ -3485,6 +3485,7 @@ export function Mesh2HairWorkspace({
       topBarTabs={topBarTabs}
       topBarRightExtra={topBarRightExtra}
       uploadLabel={t.topBar.uploadGlb}
+      uploadAccept=".glb,.gltf,.fbx"
       onUploadFile={handleUploadFile}
       manipMode={manipMode}
       pluginModalToolActive={brush.enabled || sculpt.enabled || rootEditMode}

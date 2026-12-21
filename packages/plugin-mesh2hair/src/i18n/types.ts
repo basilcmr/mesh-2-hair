@@ -133,6 +133,9 @@ export interface TranslationCatalog {
       accessoryKeyLabel: string;
       accessoryThresholdLabel: string;
       accessoryKeyedCountSuffix: string;
+      useVertexColorsLabel: string;
+      useVertexColorsAutoBadge: string;
+      linearFbxVertexColorsLabel: string;
     };
     step2: {
       archetypeTitle: string;

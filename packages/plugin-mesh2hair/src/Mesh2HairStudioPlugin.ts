@@ -27,6 +27,7 @@ import {
   createMaskedHairCardsPreviewMaterial,
   createStylizedHairMaterial,
   isIdentityGroomExportTransform,
+  linearToSrgbChannel,
   mapReferencePointToSourceSpace,
   parseHairCardsGlbToThreeGroup,
   resolveExportGroupIdList,
@@ -59,6 +60,7 @@ import {
   type SerializedReferenceRootAnchorSet,
   type StrandSculptSnapshot,
   type StylizedHairMaterial,
+  type SurfaceExtractOptions,
   type TargetHeadSurface,
   type TargetImportFrame,
   type TopologyCompatibilityResult,
@@ -312,6 +314,9 @@ class Mesh2HairPluginRuntime
 
   // Core Mesh2Hair Pipeline & Chaos Simulator
   private pipeline = new Mesh2HairPipeline();
+  private rawSourceScene: THREE.Object3D | null = null;
+  private rawSourceName = 'model';
+  private lastExtractOptionsKey = '';
   private simulator = new ChaosHairSimulator();
   private currentConfig: Mesh2HairPipelineConfig;
   private viewportSettings: HairViewportSettings;
@@ -759,8 +764,89 @@ class Mesh2HairPluginRuntime
   // StudioPluginInstance Lifecycle Hooks
   // ============================================================================
 
+  private getExtractOptionsFromConfig(
+    config: Mesh2HairPipelineConfig
+  ): SurfaceExtractOptions {
+    return {
+      preferVertexColors: Boolean(config.segmentation.preferVertexColors),
+      linearFbxVertexColors: config.segmentation.linearFbxVertexColors ?? true,
+    };
+  }
+
+  private buildExtractOptionsKey(opts: SurfaceExtractOptions): string {
+    return `${opts.preferVertexColors ? 1 : 0}:${
+      (opts.linearFbxVertexColors ?? true) ? 1 : 0
+    }`;
+  }
+
+  private rebuildSourcePreviewClones(
+    analyzed: NonNullable<ReturnType<Mesh2HairPipeline['getSurface']>>,
+    opts: SurfaceExtractOptions
+  ): void {
+    this.clearOriginalContainer();
+    this.clearSourceCompareContainer();
+    const isSoftware = this.ctx.isSoftwareRasterizer();
+    const undoFbxSrgb =
+      analyzed.sourceFormat === 'fbx' && (opts.linearFbxVertexColors ?? true);
+    const forceVertexColors = Boolean(opts.preferVertexColors);
+
+    const cloneNormalizedGroup = (): THREE.Object3D => {
+      const cloned = analyzed.normalizedSourceGroup.clone(true);
+      cloned.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const hasColorAttr = Boolean(child.geometry?.getAttribute('color'));
+        if (hasColorAttr && undoFbxSrgb) {
+          const clonedGeo = child.geometry.clone();
+          const colAttr = clonedGeo.getAttribute('color');
+          const cTmp = new THREE.Color();
+          const arr = new Float32Array(colAttr.count * 3);
+          for (let i = 0; i < colAttr.count; i++) {
+            cTmp.fromBufferAttribute(colAttr, i);
+            arr[i * 3] = linearToSrgbChannel(cTmp.r);
+            arr[i * 3 + 1] = linearToSrgbChannel(cTmp.g);
+            arr[i * 3 + 2] = linearToSrgbChannel(cTmp.b);
+          }
+          clonedGeo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+          clonedGeo.userData.__ownedClone = true;
+          child.geometry = clonedGeo;
+        }
+        if (child.material) {
+          const patchMat = (srcMat: THREE.Material): THREE.Material => {
+            const m = srcMat.clone();
+            if (hasColorAttr) {
+              const hasMap =
+                'map' in m && m.map instanceof THREE.Texture;
+              if (!hasMap || forceVertexColors) {
+                if ('vertexColors' in m) {
+                  (m as THREE.MeshStandardMaterial).vertexColors = true;
+                }
+                if (forceVertexColors && 'map' in m) {
+                  (m as THREE.MeshStandardMaterial).map = null;
+                }
+                m.needsUpdate = true;
+              }
+            }
+            return m;
+          };
+          child.material = Array.isArray(child.material)
+            ? child.material.map(patchMat)
+            : patchMat(child.material);
+          child.castShadow = !isSoftware;
+          child.receiveShadow = true;
+        }
+      });
+      return cloned;
+    };
+    this.originalContainer.add(cloneNormalizedGroup());
+    this.sourceCompareContainer.add(cloneNormalizedGroup());
+  }
+
   public onModelLoaded(rawScene: THREE.Object3D, name: string): void {
-    const analyzed = this.pipeline.setSource(rawScene, name, 1.8);
+    this.rawSourceScene = rawScene;
+    this.rawSourceName = name;
+    const extractOpts = this.getExtractOptionsFromConfig(this.currentConfig);
+    this.lastExtractOptionsKey = this.buildExtractOptionsKey(extractOpts);
+    const analyzed = this.pipeline.setSource(rawScene, name, 1.8, extractOpts);
 
     this.manualOverrides = new Int8Array(analyzed.totalTriangles);
     this.manualOverrides.fill(-1);
@@ -773,25 +859,7 @@ class Mesh2HairPluginRuntime
     };
     this.callbacks.onManualBrushChange?.(0, 0);
 
-    this.clearOriginalContainer();
-    this.clearSourceCompareContainer();
-    const isSoftware = this.ctx.isSoftwareRasterizer();
-    const cloneNormalizedGroup = (): THREE.Object3D => {
-      const cloned = analyzed.normalizedSourceGroup.clone(true);
-      cloned.traverse((child) => {
-        if (child instanceof THREE.Mesh && child.material) {
-          const clonedMat = Array.isArray(child.material)
-            ? child.material.map((m: THREE.Material) => m.clone())
-            : child.material.clone();
-          child.material = clonedMat;
-          child.castShadow = !isSoftware;
-          child.receiveShadow = true;
-        }
-      });
-      return cloned;
-    };
-    this.originalContainer.add(cloneNormalizedGroup());
-    this.sourceCompareContainer.add(cloneNormalizedGroup());
+    this.rebuildSourcePreviewClones(analyzed, extractOpts);
 
     this.executePipelineRun(this.currentConfig, {
       forceSegment: true,
@@ -2788,6 +2856,37 @@ class Mesh2HairPluginRuntime
       return;
     }
 
+    const extractOpts = this.getExtractOptionsFromConfig(this.currentConfig);
+    const nextExtractKey = this.buildExtractOptionsKey(extractOpts);
+    if (this.rawSourceScene && nextExtractKey !== this.lastExtractOptionsKey) {
+      this.lastExtractOptionsKey = nextExtractKey;
+      const reanalyzed = this.pipeline.setSource(
+        this.rawSourceScene,
+        this.rawSourceName,
+        1.8,
+        extractOpts
+      );
+      if (
+        !this.manualOverrides ||
+        this.manualOverrides.length !== reanalyzed.totalTriangles
+      ) {
+        this.manualOverrides = new Int8Array(reanalyzed.totalTriangles);
+        this.manualOverrides.fill(-1);
+        this.manualUndoStack = [];
+        this.manualVersionCounter = 0;
+        this.currentConfig.segmentation.manualTriangleOverrides =
+          this.manualOverrides;
+        this.currentConfig.segmentation.manualOverrideVersion = 0;
+      }
+      this.rebuildSourcePreviewClones(reanalyzed, extractOpts);
+      this.executePipelineRun(this.currentConfig, {
+        ...options,
+        forceSegment: true,
+        forceTrace: true,
+      });
+      return;
+    }
+
     this.executePipelineRun(this.currentConfig, options);
   }
 
@@ -2884,6 +2983,9 @@ class Mesh2HairPluginRuntime
       hasSculptEdits: hasHair ? this.hasSculptEdits : false,
       generatedTriangles,
       hasChromaKeyHead: surface.hasChromaKeyMask,
+      hasVertexColors: Boolean(surface.hasVertexColors),
+      hasTextureMaps: Boolean(surface.hasTextureMaps),
+      sourceFormat: surface.sourceFormat ?? 'other',
       detectedArchetype: volume.semantics.detectedArchetype,
       resolvedArchetype: volume.semantics.resolvedArchetype,
       archetypeEvidence: volume.semantics.archetypeEvidence,
@@ -3937,6 +4039,9 @@ class Mesh2HairPluginRuntime
       const child = this.originalContainer.children[0];
       child.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
+          if (obj.geometry?.userData?.__ownedClone) {
+            obj.geometry.dispose();
+          }
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
           } else if (obj.material) {
@@ -3953,6 +4058,9 @@ class Mesh2HairPluginRuntime
       const child = this.sourceCompareContainer.children[0];
       child.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
+          if (obj.geometry?.userData?.__ownedClone) {
+            obj.geometry.dispose();
+          }
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
           } else if (obj.material) {

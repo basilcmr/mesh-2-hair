@@ -207,6 +207,15 @@ export interface NearestSurfaceQuery {
   groupId: number;
 }
 
+export interface SurfaceExtractOptions {
+  /** When true, sample vertex colors (@Cd / COLOR_0) even if a material texture map is present. */
+  preferVertexColors?: boolean;
+  /** When true on FBX-sourced vertex colors, undo FBXLoader's sRGB->linear conversion so Houdini linear @Cd isn't double-linearized. */
+  linearFbxVertexColors?: boolean;
+}
+
+export type SourceMeshFormat = 'glb' | 'gltf' | 'fbx' | 'other';
+
 /**
  * Output of Stages 1–2: Normalized, topology-welded, flow-solved source surface.
  */
@@ -214,6 +223,9 @@ export interface AnalyzedSurface {
   name: string;
   totalTriangles: number;
   hasChromaKeyMask: boolean;
+  hasVertexColors?: boolean;
+  hasTextureMaps?: boolean;
+  sourceFormat?: SourceMeshFormat;
   normalizationScale: number;
   normalizationOffset: [number, number, number];
   boundsMin: THREE.Vector3;
@@ -570,6 +582,10 @@ export interface SegmentationConfig {
   useAccessoryKey?: boolean;
   /** 0..1 chroma threshold for rigid accessory separation before despill (default: 0.16) */
   accessoryThreshold?: number;
+  /** When true, force sampling vertex colors (@Cd / COLOR_0) even when a material texture map exists (auto-detected when no map is present). */
+  preferVertexColors?: boolean;
+  /** When true on FBX meshes with vertex colors, undo FBXLoader's sRGB->linear conversion so Houdini linear @Cd isn't double-linearized (default: true). */
+  linearFbxVertexColors?: boolean;
   /** Manual 3D brush zone overrides per source triangle (`Int8Array` of ManualTriangleZoneCode) */
   manualTriangleOverrides?: Int8Array | null;
   /** Monotonic counter incremented whenever `manualTriangleOverrides` is mutated by a 3D brush stroke */
